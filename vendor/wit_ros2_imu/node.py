@@ -2,6 +2,9 @@
 
 import time
 import json
+import threading
+import uuid
+from rclpy.time import Time
 
 import rclpy
 from rclpy.node import Node
@@ -28,6 +31,7 @@ class WitImuNode(Node):
         self.vid = int(self.get_parameter("vendor_id").value)
         self.pid = int(self.get_parameter("product_id").value)
         self.imu_pub = self.create_publisher(Imu, "/wit_10axis/data", 10)
+        self.inertial_pub = self.create_publisher(Imu, "/wit_10axis/inertial", 500)
         self.gyro_pub = self.create_publisher(Vector3Stamped, "/wit_10axis/angular_velocity", 10)
         self.mag_pub = self.create_publisher(Vector3Stamped, "/wit_10axis/magnetic_raw", 10)
         self.pressure_pub = self.create_publisher(FluidPressure, "/wit_10axis/pressure", 10)
@@ -39,12 +43,18 @@ class WitImuNode(Node):
         self.last_warning = 0.0
         self.accel = None
         self.gyro = None
+        self.accel_stamp_s = self.gyro_stamp_s = None
+        self.used_accel_at = None
+        self.last_frame_ns = 0
+        self.generation = uuid.uuid4().hex
         self.accel_at = 0.; self.gyro_at = 0.; self.last_imu_at = 0.
         self.last_pressure_at = 0.; self.last_mag_at = 0.
-        self.total = {"imu": 0, "mag": 0, "pressure": 0}
+        self.total = {"imu": 0, "mag": 0, "pressure": 0, "inertial": 0}
         self.started = time.monotonic()
         self.received = {"imu": 0, "mag": 0, "pressure": 0}
-        self.create_timer(0.02, self.poll)
+        self.stopping = threading.Event()
+        self.reader = threading.Thread(target=self.read_loop, daemon=True)
+        self.reader.start()
         self.create_timer(10.0, self.log_status)
         self.create_timer(1.0, self.publish_status)
         self.get_logger().info(f"WIT IMU ready: port={self.port_name}, baud={self.baud}; waiting for serial device")
@@ -75,15 +85,23 @@ class WitImuNode(Node):
             self.warn_limited(f"No USB serial device with {self.vid:04x}:{self.pid:04x}; still waiting")
             return
         try:
-            self.port = serial.Serial(path, baudrate=self.baud, timeout=0, exclusive=True)
+            self.port = serial.Serial(path, baudrate=self.baud, timeout=.01, exclusive=True)
         except (OSError, serial.SerialException) as exc:
             self.warn_limited(f"Cannot open {path}: {exc}")
             return
+        self.generation = uuid.uuid4().hex
+        self.used_accel_at = None
         self.parser = FrameParser()
         self.accel = None; self.gyro = None
         self.accel_at = self.gyro_at = self.last_imu_at = 0.
         self.last_pressure_at = self.last_mag_at = 0.
         self.get_logger().info(f"Opened {path} at {self.baud} baud")
+
+    def read_loop(self):
+        while not self.stopping.is_set():
+            self.poll()
+            if self.port is None:
+                self.stopping.wait(.05)
 
     def poll(self):
         if self.port is None:
@@ -97,25 +115,46 @@ class WitImuNode(Node):
             self.port = None
             self.accel = None; self.gyro = None
             return
-        for kind, payload in self.parser.feed(data):
+        frames = self.parser.feed(data)
+        received_ns = self.get_clock().now().nanoseconds
+        received_mono = time.monotonic()
+        # Backdate a serial batch by transmission duration, never by a claimed
+        # device acquisition clock. Keep duplicate ROS timestamps out of the stream.
+        wire_ns = int(11*10/self.baud*1e9)
+        for index, (kind, payload) in enumerate(frames):
+            stamp_ns = max(self.last_frame_ns+1, received_ns-(len(frames)-1-index)*wire_ns)
+            self.last_frame_ns = stamp_ns
+            frame_stamp = Time(nanoseconds=stamp_ns).to_msg()
+            frame_at = received_mono-(received_ns-stamp_ns)/1e9
             label, value = decode_frame(kind, payload)
             if label == "acceleration_mps2":
                 self.accel = value
-                self.accel_at = time.monotonic()
+                self.accel_at = frame_at
+                self.accel_stamp_s = stamp_ns/1e9
             elif label == "angular_velocity_radps":
                 self.gyro = value
-                self.gyro_at = time.monotonic()
+                self.gyro_at = frame_at
+                self.gyro_stamp_s = stamp_ns/1e9
                 msg = Vector3Stamped()
-                msg.header.stamp = self.get_clock().now().to_msg()
+                msg.header.stamp = frame_stamp
                 msg.header.frame_id = self.frame_id
                 msg.vector.x, msg.vector.y, msg.vector.z = map(float, value)
                 self.gyro_pub.publish(msg)
+                if self.accel is not None and 0 <= self.gyro_at-self.accel_at <= .02 and self.used_accel_at != self.accel_at:
+                    raw = Imu()
+                    raw.header = msg.header
+                    raw.orientation_covariance[0] = -1.
+                    raw.angular_velocity = msg.vector
+                    raw.linear_acceleration.x, raw.linear_acceleration.y, raw.linear_acceleration.z = self.accel
+                    self.inertial_pub.publish(raw)
+                    self.used_accel_at = self.accel_at
+                    self.total['inertial'] += 1
             elif label == "rpy_rad" and self.accel is not None and self.gyro is not None:
                 if time.monotonic()-min(self.accel_at,self.gyro_at) < .25:
-                    self.publish_imu(value)
+                    self.publish_imu(value, frame_stamp)
             elif label == "magnetic_raw_lsb":
                 msg = Vector3Stamped()
-                msg.header.stamp = self.get_clock().now().to_msg()
+                msg.header.stamp = frame_stamp
                 msg.header.frame_id = self.frame_id
                 msg.vector.x, msg.vector.y, msg.vector.z = map(float, value)
                 self.mag_pub.publish(msg)
@@ -125,7 +164,7 @@ class WitImuNode(Node):
                 pressure_pa, altitude_m = value
                 if pressure_pa > 0:
                     msg = FluidPressure()
-                    msg.header.stamp = self.get_clock().now().to_msg()
+                    msg.header.stamp = frame_stamp
                     msg.header.frame_id = self.frame_id
                     msg.fluid_pressure = pressure_pa
                     self.pressure_pub.publish(msg)
@@ -133,9 +172,9 @@ class WitImuNode(Node):
                     self.received["pressure"] += 1
                     self.total['pressure'] += 1; self.last_pressure_at = time.monotonic()
 
-    def publish_imu(self, rpy):
+    def publish_imu(self, rpy, frame_stamp):
         msg = Imu()
-        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.stamp = frame_stamp
         msg.header.frame_id = self.frame_id
         q = quaternion_from_rpy(*rpy)
         msg.orientation.x, msg.orientation.y, msg.orientation.z, msg.orientation.w = q
@@ -151,6 +190,9 @@ class WitImuNode(Node):
         self.status_pub.publish(String(data=json.dumps(dict(
             serial_connected=self.port is not None, port=self.port.port if self.port else self.port_name,
             baud=self.baud, frame_id=self.frame_id, timestamp_source='HOST_SERIAL_RECEIVE',
+            generation=self.generation, inertial_pair_max_skew_s=.02,
+            latest_acceleration_stamp_s=self.accel_stamp_s, latest_gyro_stamp_s=self.gyro_stamp_s,
+            inertial_timestamps='HOST_RECEIVE_SERIAL_BATCH_BACKDATED',
             imu_age_s=age(self.last_imu_at), gyro_age_s=age(self.gyro_at), magnetic_age_s=age(self.last_mag_at), pressure_age_s=age(self.last_pressure_at),
             valid=bool(self.last_imu_at and now-self.last_imu_at < .5),
             counts=self.total, checksum_errors=self.parser.bad_checksum,
@@ -164,6 +206,8 @@ class WitImuNode(Node):
         self.received = {"imu": 0, "mag": 0, "pressure": 0}
 
     def destroy_node(self):
+        self.stopping.set()
+        self.reader.join(timeout=1.)
         if self.port is not None:
             self.port.close()
         return super().destroy_node()

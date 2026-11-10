@@ -12,6 +12,7 @@ import yaml
 
 TOPICS = {
     "imu": "/wit_10axis/data",
+    "inertial": "/wit_10axis/inertial",
     "angular_velocity": "/wit_10axis/angular_velocity",
     "magnetic_raw": "/wit_10axis/magnetic_raw",
     "pressure": "/wit_10axis/pressure",
@@ -23,10 +24,15 @@ TOPICS = {
 def parse_config(cfg):
     if not isinstance(cfg, dict):
         raise ValueError("Configuration must be an object")
-    unknown = set(cfg) - {"manage_driver", "serial", "frame_id", "topics", "sentinel_timeout_s"}
+    unknown = set(cfg) - {"manage_driver", "serial", "frame_id", "topics", "sentinel_timeout_s", "device_profile"}
     if unknown:
         raise ValueError(f"Unknown config keys: {sorted(unknown)}")
+    profile = cfg.get("device_profile", "unchanged")
+    if profile not in ("unchanged", "inertial", "legacy"):
+        raise ValueError("Unknown device_profile")
     managed = cfg.get("manage_driver", True)
+    if profile != "unchanged" and not managed:
+        raise ValueError("device_profile requires managed hardware")
     if not isinstance(managed, bool):
         raise ValueError("manage_driver must be boolean")
     serial = cfg.get("serial", {})
@@ -60,7 +66,9 @@ def parse_config(cfg):
         raise ValueError("Topics must be absolute ROS names without substitutions")
     if len(set(topics.values())) != len(topics):
         raise ValueError("Each stream must use a distinct topic")
-    return {"manage_driver": managed, "serial": serial, "frame_id": frame,
+    if profile != "unchanged" and serial["baud"] != (115200 if profile == "inertial" else 9600):
+        raise ValueError("serial.baud differs from device_profile")
+    return {"device_profile": profile, "manage_driver": managed, "serial": serial, "frame_id": frame,
             "sentinel_timeout_s": float(timeout), "topics": topics}
 
 
@@ -95,6 +103,10 @@ class Driver:
             raise RuntimeError("Driver already started")
         parameters = {"port": resolve_port(config["serial"]), "baud": config["serial"]["baud"],
                       "frame_id": config["frame_id"]}
+        if config["device_profile"] != "unchanged":
+            from .configure import configure
+            inertial = config["device_profile"] == "inertial"
+            configure(parameters["port"], 100 if inertial else 10, parameters["baud"])
         directory = self.root / "rbnx-build/data"
         directory.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(prefix="wit-", suffix=".yaml", dir=directory)

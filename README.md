@@ -111,3 +111,18 @@ tests/integration.py 使用独立 Atlas 验证生命周期与发现端点；默�
 直接随有效 0x52 帧发布，不依赖姿态帧；原 Imu 联合消息发布方式不变，见 CONTRACTS.md。
 
 当前验证用框架仍采用命名空间 Driver；`package_manifest.namespace-driver.yaml` 提供兼容选择，主 manifest 保持原共享生命周期声明方式。部署只能选择一种，不并列声明两种 Driver。
+
+## 惯导高频配置
+
+受管部署配置 `device_profile: inertial`、`serial.baud: 115200`，启动前自动用专用工具
+设置 100 Hz 并读回。原语连续读取串口，新增 `/wit_10axis/inertial`，原有话题保持兼容。
+设备参数不写入永久存储，不触发标定。IMU 已被其他进程占用时拒绝改参。
+
+独立配置（先停止 IMU 提供方）：
+
+```bash
+python -m wit_imu.configure --port /dev/serial/by-id/YOUR_WIT_DEVICE --profile inertial
+python -m wit_imu.configure --port /dev/serial/by-id/YOUR_WIT_DEVICE --profile legacy
+```
+
+legacy 恢复 10 Hz/9600；部署配置的波特率也必须同步。配置失败会尝试恢复并读回原参数。

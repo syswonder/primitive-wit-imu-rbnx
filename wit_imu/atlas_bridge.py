@@ -53,6 +53,14 @@ def activate():
         if all(math.isfinite(value) for value in values):
             seen.add("imu")
 
+    def on_inertial(msg):
+        values = (msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z,
+                  msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z)
+        if msg.orientation_covariance[0] == -1 and all(math.isfinite(v) for v in values):
+            seen.add("inertial")
+
+    required = {"imu", "status"} | ({"inertial"} if config["device_profile"] == "inertial" else set())
+
     def on_status(msg):
         try:
             status = json.loads(msg.data)
@@ -68,6 +76,7 @@ def activate():
         executor.add_node(node)
         node.create_subscription(Imu, config["topics"]["imu"], on_imu, qos_profile_sensor_data)
         node.create_subscription(String, config["topics"]["status"], on_status, qos_profile_sensor_data)
+        node.create_subscription(Imu, config["topics"]["inertial"], on_inertial, qos_profile_sensor_data)
         if config["manage_driver"] and driver.process is None:
             deadline = time.monotonic() + 1.0
             while time.monotonic() < deadline:
@@ -78,11 +87,11 @@ def activate():
         # Only messages received after driver ownership is settled count as readiness.
         seen.clear()
         deadline = time.monotonic() + config["sentinel_timeout_s"]
-        while len(seen) < 2 and time.monotonic() < deadline:
+        while not required.issubset(seen) and time.monotonic() < deadline:
             if driver.process is not None and driver.process.poll() is not None:
                 return Err("Managed WIT driver exited; see rbnx-build/data/driver.log")
             executor.spin_once(timeout_sec=min(0.1, max(0, deadline - time.monotonic())))
-        if len(seen) != 2:
+        if not required.issubset(seen):
             return Err("No fresh WIT IMU/status samples; check serial port, baud, sensor output and ROS environment")
         for key, topic in config["topics"].items():
             if declared_topics is None:

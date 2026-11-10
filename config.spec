@@ -16,3 +16,7 @@
 #   status: /wit_10axis/status
 # External mode rejects serial/frame overrides. Restart provider to change topic endpoints.
 # topics.angular_velocity: absolute ROS name, default /wit_10axis/angular_velocity.
+# device_profile: unchanged (default), inertial (100 Hz / 115200), legacy (10 Hz / 9600).
+# Managed profiles use the dedicated configuration tool before opening the reader;
+# readback is mandatory, never SAVE/reset/calibrate. serial.baud must match profile.
+# topics.inertial: /wit_10axis/inertial, sensor_msgs/Imu with unavailable orientation.

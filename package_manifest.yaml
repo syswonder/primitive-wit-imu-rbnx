@@ -25,3 +25,6 @@ capabilities:
   - name: robonix/primitive/imu/angular_velocity
     transport: ros2
     path: capabilities/angular_velocity.v1.toml
+  - name: robonix/primitive/imu/inertial
+    transport: ros2
+    path: capabilities/inertial.v1.toml

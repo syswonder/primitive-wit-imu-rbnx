@@ -55,3 +55,12 @@ valid 也不保证磁场、气压或航向有效。上游标准化需独立协�
 在每个有效 0x52 gyro 帧发布 rad/s，header 为该帧主机接收时刻、frame 为配置的传感器坐标系。
 原 Imu 消息的姿态/加速度/角速度联合发布规则不变；姿态帧丢失时，此独立 gyro 流仍可供定位/停车反馈使用。
 status 新增 `gyro_age_s`，可单独判断 gyro 新鲜度。该流不是地理航向，不包含安装旋转或地图变换。
+
+## 原始惯性数据
+
+`robonix/primitive/imu/inertial`：`sensor_msgs/Imu`，默认 `/wit_10axis/inertial`。
+每个新 gyro 帧最多配对一次新加速度，配对时间差不超过 20 ms；缺帧不重复发布旧测量。
+单位为 m/s²（含重力）和 rad/s，传感器坐标系；`orientation_covariance[0]=-1` 表示没有姿态。
+协方差全零仍表示未知。header 为 gyro 的主机接收时间；串口批量数据按传输耗时回溯，
+不是设备采样时间，也不保证 GNSS 硬件同步。状态新增 generation、配对时间差上限、
+最近加速度/gyro 时间戳和 inertial 计数；重连改变 generation。
