@@ -194,7 +194,7 @@ class WitImuNode(Node):
             latest_acceleration_stamp_s=self.accel_stamp_s, latest_gyro_stamp_s=self.gyro_stamp_s,
             inertial_timestamps='HOST_RECEIVE_SERIAL_BATCH_BACKDATED',
             imu_age_s=age(self.last_imu_at), gyro_age_s=age(self.gyro_at), magnetic_age_s=age(self.last_mag_at), pressure_age_s=age(self.last_pressure_at),
-            valid=bool(self.last_imu_at and now-self.last_imu_at < .5),
+            valid=bool(self.last_imu_at and now-self.last_imu_at < 3.0),
             counts=self.total, checksum_errors=self.parser.bad_checksum,
             orientation_reference='SENSOR_INTERNAL_UNALIGNED', geographic_heading_valid=False,
             covariance_known=False), allow_nan=False)))
