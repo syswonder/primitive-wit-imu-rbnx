@@ -22,6 +22,9 @@ start.sh 使用 ROS_SETUP 指定的 setup.bash，或 /opt/ros/$ROS_DISTRO/setup.
 RMW_IMPLEMENTATION、ROS_DOMAIN_ID、Zenoh 配置由部署环境传入，不强制绑定 ranger。
 WIT_PYTHON 可指定可导入 ROS 2 及 Robonix 依赖的解释器，默认 /usr/bin/python3。
 
+IMU 管理服务启动后在后台连接设备。串口缺失或暂时没有有效数据时记录原因并重试，
+不阻止 Scene 网页启动。ACTIVE 仅表示管理服务运行，定位仍检查真实 IMU 数据。
+
 ## 启动硬件
 
 默认 manage_driver=true。将实例加入部署的 primitive 列表，按实际位置配置包路径：

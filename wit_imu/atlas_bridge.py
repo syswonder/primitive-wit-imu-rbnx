@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import time
+import threading
 
 from robonix_api import Err, Ok, Primitive
 from .driver import Driver, parse_config
@@ -13,12 +14,14 @@ imu = Primitive(id=os.environ.get("RBNX_INSTANCE_NAME", "wit_imu"), namespace="r
 driver = Driver(Path(__file__).resolve().parents[1])
 config = parse_config({})
 declared_topics = None
+retry_thread = None
+stopping = threading.Event()
 
 
 @imu.on_init
 def init(cfg):
     global config
-    if driver.process is not None:
+    if driver.process is not None or (retry_thread is not None and retry_thread.is_alive()):
         return Err("Deactivate before changing WIT configuration")
     try:
         parsed = parse_config(cfg)
@@ -32,7 +35,40 @@ def init(cfg):
 
 @imu.on_activate
 def activate():
+    global declared_topics, retry_thread
+    if retry_thread is not None and retry_thread.is_alive():
+        return Ok()
+    if declared_topics is None:
+        for key, topic in config["topics"].items():
+            imu.declare_ros2_topic(f"robonix/primitive/imu/{key}", topic, qos="reliable")
+        declared_topics = dict(config["topics"])
+    stopping.clear()
+    retry_thread = threading.Thread(target=keep_connected, name="wit-reconnect", daemon=True)
+    retry_thread.start()
+    # ACTIVE 表示驱动管理服务运行，定位是否可用仍由真实传感器数据决定。
+    return Ok()
+
+
+def keep_connected():
+    while not stopping.is_set():
+        result = activate_driver()
+        if isinstance(result, Ok):
+            while not stopping.wait(1):
+                if driver.process is not None and driver.process.poll() is not None:
+                    break
+            if stopping.is_set():
+                return
+            driver.stop()
+        else:
+            logging.warning("IMU 未就绪，网页继续运行：%s", result.message)
+        stopping.wait(2)
+
+
+def activate_driver():
     global declared_topics
+    port = config["serial"]["port"]
+    if config["manage_driver"] and port != "auto" and not Path(port).exists():
+        return Err("IMU 串口不存在：" + port)
     import rclpy
     from rclpy.context import Context
     from rclpy.executors import SingleThreadedExecutor
@@ -87,7 +123,7 @@ def activate():
         # Only messages received after driver ownership is settled count as readiness.
         seen.clear()
         deadline = time.monotonic() + config["sentinel_timeout_s"]
-        while not required.issubset(seen) and time.monotonic() < deadline:
+        while not required.issubset(seen) and time.monotonic() < deadline and not stopping.is_set():
             if driver.process is not None and driver.process.poll() is not None:
                 return Err("Managed WIT driver exited; see rbnx-build/data/driver.log")
             executor.spin_once(timeout_sec=min(0.1, max(0, deadline - time.monotonic())))
@@ -114,14 +150,16 @@ def activate():
 
 @imu.on_deactivate
 def deactivate():
+    stopping.set()
+    if retry_thread is not None:
+        retry_thread.join(timeout=config["sentinel_timeout_s"] + 3)
     driver.stop()
     return Ok()
 
 
 @imu.on_shutdown
 def shutdown():
-    driver.stop()
-    return Ok()
+    return deactivate()
 
 
 if __name__ == "__main__":
