@@ -12,6 +12,7 @@ import yaml
 
 TOPICS = {
     "imu": "/wit_10axis/data",
+    "compass": "/wit_10axis/compass",
     "inertial": "/wit_10axis/inertial",
     "angular_velocity": "/wit_10axis/angular_velocity",
     "magnetic_raw": "/wit_10axis/magnetic_raw",

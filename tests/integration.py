@@ -51,6 +51,7 @@ def main():
     topics = dict(TOPICS)
     stop = threading.Event()
     send_frames = threading.Event()
+    send_magnetic = threading.Event()
     serial_fds = None
     writer = None
     node = executor = context = None
@@ -72,15 +73,16 @@ def main():
             burst = b"".join((frame(0x51, struct.pack("<hhhh", 0, 0, 2048, 0)),
                               frame(0x52, struct.pack("<hhhh", 0, 0, 1475, 0)),
                               frame(0x53, struct.pack("<hhhh", 0, 0, 16384, 0)),
-                              frame(0x54, struct.pack("<hhhh", 100, 200, -300, 0)),
                               frame(0x56, struct.pack("<Ii", 101325, 1234))))
+            magnetic = frame(0x54, struct.pack("<hhhh", 100, 200, -300, 0))
 
             def write_frames():
                 while not stop.wait(0.05):
                     if send_frames.is_set():
-                        os.write(serial_fds[0], burst)
+                        os.write(serial_fds[0], burst + (magnetic if send_magnetic.is_set() else b""))
 
             send_frames.set()
+            send_magnetic.set()
             writer = threading.Thread(target=write_frames)
             writer.start()
 
@@ -110,6 +112,8 @@ def main():
                     for command in (0, 1, 2, 1):
                         states.append(call(command, config).state)
                     for key, expected in topics.items():
+                        if key == "compass" and not args.simulate:
+                            continue
                         contract = f"robonix/primitive/imu/{key}"
                         ATLAS.find_unique_capability(contract_id=contract, provider_id=cap.provider_id, transport="ros2")
                         with ATLAS.connect_capability(consumer_id="wit_test", provider_id=cap.provider_id,
@@ -120,6 +124,7 @@ def main():
                         from rclpy.context import Context
                         from rclpy.executors import SingleThreadedExecutor
                         from sensor_msgs.msg import Imu, FluidPressure
+                        from imu.msg import CompassHeading
                         from geometry_msgs.msg import Vector3Stamped
                         from std_msgs.msg import Float64, String
                         context = Context()
@@ -129,36 +134,57 @@ def main():
                         executor.add_node(node)
                         received = {}
                         for key, msg_type in (("imu", Imu), ("magnetic_raw", Vector3Stamped),
+                                              ("compass", CompassHeading),
                                               ("pressure", FluidPressure), ("barometric_altitude", Float64), ("status", String)):
                             node.create_subscription(msg_type, topics[key],
                                 lambda msg, name=key: received.__setitem__(name, msg), 10)
                         deadline = time.monotonic() + 8
-                        while len(received) < 5 and time.monotonic() < deadline:
+                        while len(received) < 6 and time.monotonic() < deadline:
                             executor.spin_once(timeout_sec=0.1)
-                        assert len(received) == 5, list(received)
+                        assert len(received) == 6, list(received)
                         sample = received["imu"]
                         assert sample.header.frame_id == "other_body_imu"
                         assert abs(sample.linear_acceleration.z - 9.80665) < 0.01
                         assert abs(sample.angular_velocity.z - math.pi / 2) < 0.01
                         assert abs(sample.orientation.z - math.sqrt(0.5)) < 0.01
                         assert received["magnetic_raw"].vector.z == -300
+                        compass = received["compass"]
+                        assert compass.header.frame_id == sample.header.frame_id
+                        assert compass.reference == CompassHeading.REFERENCE_DEVICE
+                        assert math.isclose(compass.heading_rad, math.pi / 2)
+                        assert math.isnan(compass.variance_rad2)
                         assert received["pressure"].fluid_pressure == 101325
                         assert received["barometric_altitude"].data == 12.34
                         status = json.loads(received["status"].data)
                         assert status["geographic_heading_valid"] is False
                         assert status["frame_id"] == "other_body_imu"
+                        send_magnetic.clear()
+                        for duration in (2.0, 0.5):
+                            before = received["compass"].header.stamp
+                            deadline = time.monotonic() + duration
+                            while time.monotonic() < deadline:
+                                executor.spin_once(timeout_sec=0.05)
+                        assert received["compass"].header.stamp == before
+                        assert received["imu"].header.stamp != sample.header.stamp
+                        send_magnetic.set()
                         report["units_and_remapping"] = True
                         call(2)
                         send_frames.clear()
                         time.sleep(0.3)
                         call(0, {**config, "sentinel_timeout_s": 0.6})
-                        call(1, ok=False)
-                        assert not list((PKG / "rbnx-build/data").glob("wit-*.yaml")), "Failed activation leaked parameters"
+                        call(1)
+                        wait_for(lambda: "No fresh WIT IMU/status samples" in
+                                 (log_dir / "provider.log").read_text(), timeout=8)
+                        call(2)
+                        assert not list((PKG / "rbnx-build/data").glob("wit-*.yaml")), "Driver retry leaked parameters"
                         report["missing_data_rejected_and_cleaned"] = True
                     else:
+                        call(2)
                         call(0)
-                        failed = call(1, ok=False)
-                        assert "external WIT publisher" in failed.error, failed.error
+                        call(1)
+                        wait_for(lambda: "external WIT publisher" in
+                                 (log_dir / "provider.log").read_text(), timeout=8)
+                        call(2)
                         report["existing_driver_preserved"] = True
                     call(0, config)
                     send_frames.set()
