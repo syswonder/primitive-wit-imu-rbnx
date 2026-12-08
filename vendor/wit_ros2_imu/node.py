@@ -8,6 +8,7 @@ from rclpy.time import Time
 
 import rclpy
 from rclpy.node import Node
+from imu.msg import CompassHeading
 from sensor_msgs.msg import FluidPressure, Imu
 from geometry_msgs.msg import Vector3Stamped
 from std_msgs.msg import Float64, String
@@ -34,6 +35,7 @@ class WitImuNode(Node):
         self.inertial_pub = self.create_publisher(Imu, "/wit_10axis/inertial", 500)
         self.gyro_pub = self.create_publisher(Vector3Stamped, "/wit_10axis/angular_velocity", 10)
         self.mag_pub = self.create_publisher(Vector3Stamped, "/wit_10axis/magnetic_raw", 10)
+        self.compass_pub = self.create_publisher(CompassHeading, "/wit_10axis/compass", 10)
         self.pressure_pub = self.create_publisher(FluidPressure, "/wit_10axis/pressure", 10)
         self.altitude_pub = self.create_publisher(Float64, "/wit_10axis/barometric_altitude", 10)
         self.status_pub = self.create_publisher(String, "/wit_10axis/status", 10)
@@ -149,8 +151,11 @@ class WitImuNode(Node):
                     self.inertial_pub.publish(raw)
                     self.used_accel_at = self.accel_at
                     self.total['inertial'] += 1
-            elif label == "rpy_rad" and self.accel is not None and self.gyro is not None:
-                if time.monotonic()-min(self.accel_at,self.gyro_at) < .25:
+            elif label == "rpy_rad":
+                if self.last_mag_at and 0 <= frame_at - self.last_mag_at <= 1.5:
+                    self.publish_compass(value[2], frame_stamp)
+                if (self.accel is not None and self.gyro is not None
+                        and time.monotonic() - min(self.accel_at, self.gyro_at) < .25):
                     self.publish_imu(value, frame_stamp)
             elif label == "magnetic_raw_lsb":
                 msg = Vector3Stamped()
@@ -159,7 +164,7 @@ class WitImuNode(Node):
                 msg.vector.x, msg.vector.y, msg.vector.z = map(float, value)
                 self.mag_pub.publish(msg)
                 self.received["mag"] += 1
-                self.total['mag'] += 1; self.last_mag_at = time.monotonic()
+                self.total['mag'] += 1; self.last_mag_at = frame_at
             elif label == "barometer":
                 pressure_pa, altitude_m = value
                 if pressure_pa > 0:
@@ -171,6 +176,15 @@ class WitImuNode(Node):
                     self.altitude_pub.publish(Float64(data=altitude_m))
                     self.received["pressure"] += 1
                     self.total['pressure'] += 1; self.last_pressure_at = time.monotonic()
+
+    def publish_compass(self, yaw, frame_stamp):
+        msg = CompassHeading()
+        msg.header.stamp = frame_stamp
+        msg.header.frame_id = self.frame_id
+        msg.heading_rad = yaw
+        msg.reference = CompassHeading.REFERENCE_DEVICE
+        msg.variance_rad2 = float("nan")
+        self.compass_pub.publish(msg)
 
     def publish_imu(self, rpy, frame_stamp):
         msg = Imu()

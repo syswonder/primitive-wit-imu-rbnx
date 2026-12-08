@@ -11,6 +11,7 @@
 # topics: optional absolute ROS topic overrides, all must be distinct:
 #   imu: /wit_10axis/data
 #   magnetic_raw: /wit_10axis/magnetic_raw
+#   compass: /wit_10axis/compass
 #   pressure: /wit_10axis/pressure
 #   barometric_altitude: /wit_10axis/barometric_altitude
 #   status: /wit_10axis/status

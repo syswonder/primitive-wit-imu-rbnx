@@ -10,6 +10,8 @@ start: bash scripts/start.sh
 capabilities:
   - name: robonix/primitive/imu/imu
     transport: ros2
+  - name: robonix/primitive/imu/compass
+    transport: ros2
   - name: robonix/primitive/imu/magnetic_raw
     transport: ros2
     path: capabilities/magnetic_raw.v1.toml

@@ -57,6 +57,7 @@ USB 转串口型号不代表传感器身份，优先使用已确认设备的稳�
 | 能力 | 默认话题 | ROS 类型 |
 | --- | --- | --- |
 | robonix/primitive/imu/imu（复用标准） | /wit_10axis/data | sensor_msgs/Imu |
+| robonix/primitive/imu/compass（中央标准） | /wit_10axis/compass | imu/msg/CompassHeading |
 | robonix/primitive/imu/magnetic_raw（新增包内） | /wit_10axis/magnetic_raw | geometry_msgs/Vector3Stamped |
 | robonix/primitive/imu/pressure（新增包内） | /wit_10axis/pressure | sensor_msgs/FluidPressure |
 | robonix/primitive/imu/barometric_altitude（新增包内） | /wit_10axis/barometric_altitude | std_msgs/Float64 |
@@ -75,6 +76,7 @@ USB 转串口型号不代表传感器身份，优先使用已确认设备的稳�
 topics:
   imu: /sensors/wit/imu
   magnetic_raw: /sensors/wit/magnetic_raw
+  compass: /sensors/wit/compass
   pressure: /sensors/wit/pressure
   barometric_altitude: /sensors/wit/barometric_altitude
   status: /sensors/wit/status

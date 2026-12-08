@@ -17,6 +17,9 @@ Imu.header.frame_id 为配置的传感器坐标系；header.stamp 是主机接�
 
 ## 磁场和气压
 
+- compass：中央 `robonix/primitive/imu/compass`，消息为 `imu/msg/CompassHeading`。
+  近期收到原始磁力计帧后，使用下一帧姿态的设备 yaw 和该姿态帧的时间戳。
+  WIT 发布 `REFERENCE_DEVICE`，方差未知。地理对齐和安装补偿由消费者按实际标定处理。
 - magnetic_raw：Vector3Stamped.vector 三轴为协议 0x54 的有符号原始 LSB。
   无型号专用换算或标定，不能套用 sensor_msgs/MagneticField 的特斯拉语义。
 - pressure：FluidPressure.fluid_pressure 为 0x56 的绝对气压（Pa），仅在值大于零时发布，
