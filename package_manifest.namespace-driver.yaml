@@ -15,7 +15,6 @@ start: bash scripts/start.sh
 capabilities:
 - name: robonix/primitive/imu/driver
   transport: grpc
-  path: capabilities/driver.v1.toml
 - name: robonix/primitive/imu/imu
   transport: ros2
 - name: robonix/primitive/imu/compass
