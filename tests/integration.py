@@ -58,6 +58,7 @@ def main():
     processes = []
     report = {"simulated": args.simulate}
     log_dir = PKG / "rbnx-build/tests" / ("simulated" if args.simulate else "external")
+    existing_parameters = set((PKG / "rbnx-build/data").glob("wit-*.yaml"))
     log_dir.mkdir(parents=True, exist_ok=True)
     try:
         if args.simulate:
@@ -176,7 +177,8 @@ def main():
                         wait_for(lambda: "No fresh WIT IMU/status samples" in
                                  (log_dir / "provider.log").read_text(), timeout=8)
                         call(2)
-                        assert not list((PKG / "rbnx-build/data").glob("wit-*.yaml")), "Driver retry leaked parameters"
+                        leaked = set((PKG / "rbnx-build/data").glob("wit-*.yaml")) - existing_parameters
+                        assert not leaked, f"Driver retry leaked parameters: {sorted(leaked)}"
                         report["missing_data_rejected_and_cleaned"] = True
                     else:
                         call(2)
